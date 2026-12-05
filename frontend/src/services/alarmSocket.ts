@@ -1,5 +1,7 @@
 import { useAppStore } from "../store/appStore";
 import { getAlarmState } from "./alarm";
+import { refreshSetupStatus } from "./setup";
+import { getCurrentUser } from "./user";
 import type { AlarmCommandReply, AlarmServerEvent, CommandPayload } from "../types/alarm";
 
 // Singleton connection manager, mirroring how utils/axiosClient.ts is a
@@ -125,6 +127,12 @@ function applyServerEvent(event: AlarmServerEvent): void {
       );
       break;
 
+    case "plugin_status":
+      // The alarm config or loaded plugin changed (possibly from another
+      // browser) — re-read the setup status, which carries both.
+      refreshSetupStatus().catch((err) => console.error("Failed to refresh setup status", err));
+      break;
+
     case "error":
       showPanelNotice("error", event.detail);
       resyncAlarmState();
@@ -141,6 +149,23 @@ export function troubleLabel(troubleType: string): string {
   const words = troubleType.split("_").map((w) => (w === "ac" || w === "tlm" || w === "ftc" ? w.toUpperCase() : w));
   const text = words.join(" ");
   return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+// Reconnects after a dropped connection — but first makes one authenticated
+// request. The server closes a socket when its sign-in session ends (signed
+// out elsewhere, password changed, account disabled or deleted); that request
+// then fails with 401, the axios client's refresh attempt fails too, and the
+// user is signed out instead of retrying forever. If the access token had
+// merely expired, the refresh succeeds and we reconnect with the new one.
+function scheduleReconnect(): void {
+  reconnectTimer = setTimeout(() => {
+    reconnectAttempts += 1;
+    getCurrentUser()
+      .catch(() => undefined) // auth failures are handled by the axios client
+      .finally(() => {
+        if (useAppStore.getState().accessToken) connectAlarmSocket();
+      });
+  }, backoffDelay());
 }
 
 // Opens the alarm websocket if it isn't already open/connecting. No-op if
@@ -184,10 +209,7 @@ export function connectAlarmSocket(): void {
     // Only keep retrying while the user is still signed in — a 401 from an
     // expired/invalid token would otherwise loop forever.
     if (!useAppStore.getState().accessToken) return;
-    reconnectTimer = setTimeout(() => {
-      reconnectAttempts += 1;
-      connectAlarmSocket();
-    }, backoffDelay());
+    scheduleReconnect();
   };
 
   ws.onerror = () => {

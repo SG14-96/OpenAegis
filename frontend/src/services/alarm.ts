@@ -27,3 +27,10 @@ export async function getAlarmEvents(limit = 50, before?: string): Promise<Alarm
   const res = await axios.get(`${API_BASE}/events`, { params: { limit, before } });
   return res.data;
 }
+
+// Retries loading the saved plugin — e.g. after plugging the panel back in
+// when it was missing at startup. Resolves to the loaded plugin's name.
+export async function reloadAlarmPlugin(): Promise<string> {
+  const res = await axios.post(`${API_BASE}/reload`);
+  return res.data.plugin;
+}

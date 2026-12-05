@@ -11,11 +11,11 @@ from fastapi.staticfiles import StaticFiles
 
 from alarm.manager import AlarmManager
 from alarm.ws_manager import WSManager
-from api.v1 import auth, user, admin, alarm, hardware
-from auth import security
+from api.v1 import auth, user, admin, alarm, hardware, setup
 from crud import crud
 from db import database
 from models.models import User
+from onboarding.setup_code import SetupCode
 import models.settings  # noqa: F401 — register ORM models before any query
 import models.events  # noqa: F401
 
@@ -24,9 +24,6 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     force=True,
 )
-
-# ENV variables:
-APP_IN_DEV_MODE = os.getenv("DEV_MODE", "false").lower() == "true"
 
 app = FastAPI()
 
@@ -59,43 +56,26 @@ app.include_router(admin.router, prefix="/api/v1/admin/users", tags=["admin"])
 app.include_router(auth.router, prefix="/api/v1/auth", tags=["auth"])
 app.include_router(alarm.router, prefix="/api/v1/alarm", tags=["alarm"])
 app.include_router(hardware.router, prefix="/api/v1/hardware", tags=["hardware"])
+app.include_router(setup.router, prefix="/api/v1/setup", tags=["setup"])
 
 
 @app.on_event("startup")
 async def on_startup():
-    """Run Alembic migrations, seed the initial super user, and wire the alarm subsystem."""
+    """Run Alembic migrations, issue the first-run setup code if needed, and wire the alarm subsystem."""
     try:
         alembic_cfg = Config(os.path.join(os.path.dirname(__file__), "alembic.ini"))
         command.upgrade(alembic_cfg, "head")
-        
-        if APP_IN_DEV_MODE:
-            db = database.SessionLocal()
-            dev_users = [
-                {"username": "admin",   "full_name": "Administrator",  "email": "admin@example.com",   "password": "admin123",   "isSuperUser": True},
-                {"username": "admin2",  "full_name": "Admin Two",       "email": "admin2@example.com",  "password": "admin123",   "isSuperUser": True},
-                {"username": "alice",   "full_name": "Alice Smith",     "email": "alice@example.com",   "password": "password123","isSuperUser": False},
-                {"username": "bob",     "full_name": "Bob Johnson",     "email": "bob@example.com",     "password": "password123","isSuperUser": False},
-                {"username": "carol",   "full_name": "Carol Williams",  "email": "carol@example.com",   "password": "password123","isSuperUser": False},
-                {"username": "dave",    "full_name": "Dave Brown",      "email": "dave@example.com",    "password": "password123","isSuperUser": False},
-            ]
-            for u in dev_users:
-                exists = db.query(User).filter(User.username == u["username"]).first()
-                if not exists:
-                    db.add(User(
-                        username=u["username"],
-                        email=u["email"],
-                        full_name=u["full_name"],
-                        hashed_password=security.get_password_hash(u["password"]),
-                        isSuperUser=u["isSuperUser"],
-                        disabled=False,
-                    ))
-                    print(f"Dev user '{u['username']}' created")
-                else:
-                    print(f"Dev user '{u['username']}' already exists")
-            db.commit()
-            db.close()
     except Exception as e:
         print(f"Error during startup: {e}")
+
+    # First run: no users yet, so issue the code that guards first-admin creation.
+    app.state.setup_code = SetupCode()
+    setup_db = database.SessionLocal()
+    try:
+        if setup_db.query(User.id).first() is None:
+            app.state.setup_code.issue()
+    finally:
+        setup_db.close()
 
     # Wire up alarm subsystem
     app.state.ws_manager = WSManager()
