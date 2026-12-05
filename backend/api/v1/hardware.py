@@ -3,10 +3,11 @@ from typing import Any, Dict, List
 from fastapi import APIRouter, Depends
 from serial.tools import list_ports
 
-from dependencies import get_current_user
+from dependencies import require_super_user
 
-# Mounted at /api/v1/hardware by main.py.
-router = APIRouter(dependencies=[Depends(get_current_user)])
+# Mounted at /api/v1/hardware by main.py. Admin-only: these exist for the
+# plugin setup form (picking the panel's serial port).
+router = APIRouter(dependencies=[Depends(require_super_user)])
 
 
 def _parse_port(port: Any) -> Dict[str, Any]:

@@ -10,15 +10,30 @@ from schema.state import AlarmStateSnapshot
 from alarm.commands import CommandPayload
 from alarm.manager import AlarmManager, PluginLoadError
 from alarm.ws_manager import WSManager
-from dependencies import get_current_user, get_current_user_ws, get_db
-from models import models
+from dependencies import SocketSession, get_current_user, get_current_user_ws, get_db, require_super_user
 from plugins.exceptions import IllegalCommandError
 
+# Who can use what (see require_super_user in dependencies.py):
+#   - Admins: everything here, including the alarm's configuration and plugin.
+#   - Any signed-in user: GET /state, GET /events, and the /ws websocket,
+#     which is how arm/disarm/panic/bypass commands are sent.
 router = APIRouter()
 
 
 def _get_manager(request: Request) -> AlarmManager:
     return request.app.state.alarm_manager
+
+
+async def _announce_plugin_status(manager: AlarmManager = Depends(_get_manager)):
+    """
+    Broadcast PLUGIN_STATUS once the route finishes — success or failure,
+    since a failed load still changes last_load_error. Runs after the
+    route's DB commit, so clients re-reading /setup/status see the change.
+    """
+    try:
+        yield
+    finally:
+        await manager.broadcast_plugin_status()
 
 
 # ------------------------------------------------------------------ #
@@ -28,7 +43,7 @@ def _get_manager(request: Request) -> AlarmManager:
 async def get_alarm_settings(
     manager: AlarmManager = Depends(_get_manager),
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     from crud.settings import get_alarm_settings
 
@@ -53,12 +68,12 @@ async def get_alarm_settings(
         "partitions": manager.partitions,
     }
 
-@router.post("/create", status_code=201)
+@router.post("/create", status_code=201, dependencies=[Depends(_announce_plugin_status)])
 async def create_alarm(
     body: AlarmCreateRequestBody,
     manager: AlarmManager = Depends(_get_manager),
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     from crud.settings import get_alarm_settings, create_alarm_settings, persist_plugin_config
 
@@ -88,12 +103,12 @@ async def create_alarm(
     return {"status": "created", "alarm_name": body.alarm_name, "plugin": plugin_name}
 
 
-@router.patch("/update")
+@router.patch("/update", dependencies=[Depends(_announce_plugin_status)])
 async def update_alarm(
     body: AlarmUpdateRequestBody,
     manager: AlarmManager = Depends(_get_manager),
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     from crud.settings import get_alarm_settings, update_alarm_settings, persist_plugin_config
 
@@ -138,11 +153,11 @@ async def update_alarm(
     return {"status": "updated", "alarm_name": updated.alarm_name, "plugin": manager.active_plugin}
 
 
-@router.delete("/delete", status_code=200)
+@router.delete("/delete", status_code=200, dependencies=[Depends(_announce_plugin_status)])
 async def delete_alarm(
     manager: AlarmManager = Depends(_get_manager),
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     from crud.settings import get_alarm_settings, delete_alarm_settings
 
@@ -162,11 +177,11 @@ async def delete_alarm(
     return {"status": "deleted"}
 
 
-@router.post("/reload")
+@router.post("/reload", dependencies=[Depends(_announce_plugin_status)])
 async def reload_alarm_plugin(
     manager: AlarmManager = Depends(_get_manager),
     db: Session = Depends(get_db),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     """Retry loading the saved plugin, e.g. after reconnecting the panel."""
     try:
@@ -220,7 +235,7 @@ async def get_alarm_events(
 @router.get("/plugins/available")
 async def list_available_plugins(
     manager: AlarmManager = Depends(_get_manager),
-    _=Depends(get_current_user),
+    _=Depends(require_super_user),
 ):
     return {"plugins": manager.list_available_plugins}
 
@@ -231,12 +246,14 @@ async def list_available_plugins(
 @router.websocket("/ws")
 async def websocket_endpoint(
     ws: WebSocket,
-    _user: models.User = Depends(get_current_user_ws),
+    session: SocketSession = Depends(get_current_user_ws),
 ):
     ws_manager: WSManager = ws.app.state.ws_manager
     alarm_manager: AlarmManager = ws.app.state.alarm_manager
 
-    await ws_manager.connect(ws)
+    # Remember which sign-in session opened this socket, so ending that
+    # session (sign-out, account disabled, ...) closes it straight away.
+    await ws_manager.connect(ws, session.session_id)
     try:
         while True:
             data: dict = await ws.receive_json()

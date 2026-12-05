@@ -12,8 +12,11 @@ class SetupStatus(BaseModel):
     has_alarm: bool
     # The saved alarm's plugin is loaded and running right now.
     plugin_loaded: bool
-    # Why the plugin isn't running (e.g. serial port missing at boot). Only
-    # included for signed-in users — it can contain device paths.
+    # The fields below are only included for signed-in users.
+    # Name of the plugin that's running, if any.
+    active_plugin: str | None = None
+    # Why the plugin isn't running (e.g. serial port missing at boot) — can
+    # contain device paths.
     plugin_error: str | None = None
 
 

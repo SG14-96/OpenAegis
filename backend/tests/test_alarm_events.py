@@ -16,7 +16,10 @@ class FakeWS:
 
 
 def _dispatch(manager: AlarmManager, msg: dict) -> None:
-    asyncio.run(manager._on_plugin_event("test", msg))
+    """Feed `msg` to the manager as if the active plugin had sent it."""
+    if manager._plugin is None:
+        manager._plugin = object()  # stand-in for a loaded plugin
+    asyncio.run(manager._on_plugin_event(manager._plugin, "test", msg))
 
 
 def test_arming_event_is_recorded_with_last_user(session_factory):
@@ -86,3 +89,36 @@ def test_history_merges_tables_newest_first_and_pages(session_factory):
 
         older = list_alarm_history(db, limit=2, before=rows[-1]["created_at"])
         assert [r["event_type"] for r in older] == ["armed_stay"]
+
+
+def test_messages_sent_during_on_load_are_not_lost(session_factory):
+    """The Simulated plugin reports its panel from on_load; that must reach the cache."""
+    ws = FakeWS()
+    manager = AlarmManager(ws, session_factory)
+
+    async def load_and_settle():
+        manager.load_plugin("plugins.Example.Simulated_Alarm")
+        # Plugin messages are processed as event-loop tasks; let them run.
+        for _ in range(5):
+            await asyncio.sleep(0)
+
+    asyncio.run(load_and_settle())
+
+    assert set(manager.state_snapshot.zones) == {"1", "2", "3"}
+    assert any('"ready"' in m for m in ws.sent)
+
+
+def test_events_from_an_inactive_plugin_are_ignored(session_factory):
+    ws = FakeWS()
+    manager = AlarmManager(ws, session_factory)
+    manager._plugin = object()
+    stale_plugin = object()
+
+    asyncio.run(manager._on_plugin_event(stale_plugin, "stale", {
+        "type": AlarmEvent.STATE_SNAPSHOT,
+        "partitions": {"1": {"partition_id": 1}},
+        "zones": {},
+    }))
+
+    assert manager.state_snapshot.partitions == {}
+    assert ws.sent == []

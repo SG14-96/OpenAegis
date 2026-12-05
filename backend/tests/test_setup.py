@@ -1,3 +1,5 @@
+import asyncio
+import json
 import logging
 
 import pytest
@@ -14,8 +16,11 @@ from onboarding.setup_code import MAX_FAILED_ATTEMPTS, SetupCode
 
 
 class FakeWS:
+    def __init__(self):
+        self.sent = []
+
     async def broadcast(self, data: str) -> None:
-        pass
+        self.sent.append(json.loads(data))
 
 
 def _code_from_log(caplog) -> str:
@@ -131,9 +136,13 @@ def _sign_in(client, caplog) -> dict:
 def test_plugin_error_is_reported_only_to_signed_in_users(client, app, session_factory, caplog):
     # The DSC plugin with a port that doesn't exist fails like an unplugged panel at boot.
     _save_alarm(session_factory, "plugins.DSC.IT_100_Integration_Module", {"0": "/dev/tty.nonexistent"})
-    with session_factory() as db:
-        with pytest.raises(Exception):
+    async def reload_in_event_loop():
+        # Plugins are always loaded from the event loop in the real app.
+        with session_factory() as db:
             app.state.alarm_manager.reload_saved_plugin(db)
+
+    with pytest.raises(Exception):
+        asyncio.run(reload_in_event_loop())
 
     headers = _sign_in(client, caplog)
     public = client.get("/api/v1/setup/status").json()
@@ -154,11 +163,18 @@ def test_reload_recovers_and_clears_the_error(client, app, session_factory, capl
 
     status = client.get("/api/v1/setup/status", headers=headers).json()
     assert status["plugin_loaded"] is True and "plugin_error" not in status
+    assert status["active_plugin"] == "Simulated Alarm"
+
+    # Other open clients are told to re-read the status.
+    plugin_status = [m for m in app.state.alarm_manager._ws.sent if m["type"] == "plugin_status"]
+    assert plugin_status[-1] == {"type": "plugin_status", "active_plugin": "Simulated Alarm", "error": None}
 
 
-def test_reload_without_saved_alarm_is_404(client, caplog):
+def test_reload_without_saved_alarm_is_404(client, app, caplog):
     headers = _sign_in(client, caplog)
     assert client.post("/api/v1/alarm/reload", headers=headers).status_code == 404
+    # Failed requests still announce, so clients never miss an error change.
+    assert app.state.alarm_manager._ws.sent[-1]["type"] == "plugin_status"
 
 
 def test_refresh_tokens_are_unique_within_the_same_second():

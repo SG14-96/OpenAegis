@@ -12,7 +12,6 @@ from fastapi.staticfiles import StaticFiles
 from alarm.manager import AlarmManager
 from alarm.ws_manager import WSManager
 from api.v1 import auth, user, admin, alarm, hardware, setup
-from auth import security
 from crud import crud
 from db import database
 from models.models import User
@@ -25,12 +24,6 @@ logging.basicConfig(
     format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     force=True,
 )
-
-# ENV variables:
-APP_IN_DEV_MODE = os.getenv("DEV_MODE", "false").lower() == "true"
-# Seed the dev users below. Defaults to DEV_MODE; set SEED_DEV_USERS=false to
-# exercise the first-run setup flow against an empty database in dev.
-SEED_DEV_USERS = os.getenv("SEED_DEV_USERS", str(APP_IN_DEV_MODE)).lower() == "true"
 
 app = FastAPI()
 
@@ -68,37 +61,10 @@ app.include_router(setup.router, prefix="/api/v1/setup", tags=["setup"])
 
 @app.on_event("startup")
 async def on_startup():
-    """Run Alembic migrations, seed the initial super user, and wire the alarm subsystem."""
+    """Run Alembic migrations, issue the first-run setup code if needed, and wire the alarm subsystem."""
     try:
         alembic_cfg = Config(os.path.join(os.path.dirname(__file__), "alembic.ini"))
         command.upgrade(alembic_cfg, "head")
-        
-        if SEED_DEV_USERS:
-            db = database.SessionLocal()
-            dev_users = [
-                {"username": "admin",   "full_name": "Administrator",  "email": "admin@example.com",   "password": "admin123",   "isSuperUser": True},
-                {"username": "admin2",  "full_name": "Admin Two",       "email": "admin2@example.com",  "password": "admin123",   "isSuperUser": True},
-                {"username": "alice",   "full_name": "Alice Smith",     "email": "alice@example.com",   "password": "password123","isSuperUser": False},
-                {"username": "bob",     "full_name": "Bob Johnson",     "email": "bob@example.com",     "password": "password123","isSuperUser": False},
-                {"username": "carol",   "full_name": "Carol Williams",  "email": "carol@example.com",   "password": "password123","isSuperUser": False},
-                {"username": "dave",    "full_name": "Dave Brown",      "email": "dave@example.com",    "password": "password123","isSuperUser": False},
-            ]
-            for u in dev_users:
-                exists = db.query(User).filter(User.username == u["username"]).first()
-                if not exists:
-                    db.add(User(
-                        username=u["username"],
-                        email=u["email"],
-                        full_name=u["full_name"],
-                        hashed_password=security.get_password_hash(u["password"]),
-                        isSuperUser=u["isSuperUser"],
-                        disabled=False,
-                    ))
-                    print(f"Dev user '{u['username']}' created")
-                else:
-                    print(f"Dev user '{u['username']}' already exists")
-            db.commit()
-            db.close()
     except Exception as e:
         print(f"Error during startup: {e}")
 

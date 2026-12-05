@@ -9,8 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
-from api.v1.auth import issue_token_pair
-from auth import security
+from auth import security, sessions
 from dependencies import get_db, get_optional_user
 from models.models import User
 from onboarding.setup_code import SetupCode
@@ -44,6 +43,7 @@ def get_setup_status(
         needs_admin=db.query(User.id).first() is None,
         has_alarm=get_alarm_settings(db) is not None,
         plugin_loaded=plugin_loaded,
+        active_plugin=manager.active_plugin if user is not None else None,
         plugin_error=manager.last_load_error if user is not None and not plugin_loaded else None,
     )
 
@@ -89,4 +89,4 @@ def create_first_admin(
         setup_code.consume()
 
     logger.info("First-run setup: administrator '%s' created.", admin.username)
-    return issue_token_pair(db, admin)
+    return sessions.start_session(db, admin)

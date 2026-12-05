@@ -1,8 +1,10 @@
 import type React from "react";
 import useAuth from "../../hooks/useAuth";
+import { useAppStore } from "../../store/appStore";
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Card, Button, Input, Typography } from "antd";
+import { Navigate, useNavigate } from "react-router-dom";
+import { Alert, Card, Button, Input, Typography } from "antd";
+import { getApiErrorMessage } from "../../utils/apiErrors";
 
 import "./login_page.css";
 
@@ -12,13 +14,15 @@ export function DemoAuthControls() {
   const { isAuthenticated, user, login, logout } = useAuth();
   const [usernameVal, setUsernameVal] = useState("");
   const [passwordVal, setPasswordVal] = useState("");
+  const [loginError, setLoginError] = useState<string | null>(null);
 
   const handleLogin = async () => {
+    setLoginError(null);
     try {
       await login(usernameVal, passwordVal);
     } catch (e) {
-      console.error("Login failed", e);
-      alert("Login failed: " + e);
+      // e.g. "Incorrect username or password" or "This account has been disabled."
+      setLoginError(getApiErrorMessage(e, "Sign-in failed."));
     }
   };
 
@@ -36,6 +40,9 @@ export function DemoAuthControls() {
         ) : (
           <div>
             <Paragraph>Enter your credentials to sign in.</Paragraph>
+            {loginError && (
+              <Alert type="error" title={loginError} showIcon style={{ marginBottom: 12 }} />
+            )}
             <div className="input-field">
               <Text>
                 <label htmlFor="username">Username</label>
@@ -74,6 +81,7 @@ export function DemoAuthControls() {
 
 const LoginPage = (): React.ReactElement => {
   const { isAuthenticated } = useAuth();
+  const needsAdmin = useAppStore((s) => s.setupStatus?.needs_admin);
   const navigate = useNavigate();
 
   useEffect(() => {
@@ -81,6 +89,11 @@ const LoginPage = (): React.ReactElement => {
       navigate("/home", { replace: true });
     }
   }, [isAuthenticated, navigate]);
+
+  // Nobody to sign in as yet — create the first admin instead.
+  if (needsAdmin) {
+    return <Navigate to="/setup" replace />;
+  }
 
   return (
     <div className="signin-screen-container">
