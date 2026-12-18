@@ -23,6 +23,11 @@ class AlarmEvent:
     READY           = "ready"
     ERROR           = "error"           # payload: "detail: str"
 
+    # Sent by the host (not plugins) whenever the alarm configuration or the
+    # loaded plugin may have changed — payload: "active_plugin: str | None",
+    # "error: str | None". Clients re-read GET /api/v1/setup/status.
+    PLUGIN_STATUS   = "plugin_status"
+
     # Full state refresh — payload must include "partitions: dict" and
     # "zones: dict", matching StateStore.snapshot() from py-dsc-it100 (or an
     # equivalent shape from another plugin). The manager caches the latest

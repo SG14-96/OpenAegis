@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { persist, createJSONStorage } from "zustand/middleware";
 import type { AlarmStateSnapshot, PartitionState, ZoneState } from "../types/alarm";
+import type { SetupStatus } from "../types/setup";
 
 export type AlarmState = "disarmed" | "armed_stay" | "armed_away" | "triggered";
 export type TriggerType = "panic" | "fire" | "auxiliary";
@@ -44,8 +45,13 @@ type AppStore = {
   // Bumped whenever an event that lands in the history tables arrives, so
   // views showing GET /api/v1/alarm/events know to refetch.
   historyVersion: number;
+  // Which first-run state the app is in (GET /api/v1/setup/status). null
+  // until SetupGate's first fetch completes; routes don't render before then.
+  setupStatus: SetupStatus | null;
   signIn: (tokens: { access: string; refresh?: string }, user?: User) => void;
   signOut: () => void;
+  setUser: (user: User) => void;
+  setSetupStatus: (status: SetupStatus) => void;
   setActivePlugin: (plugin: {
     plugin: string;
     status: "loaded" | "not_loaded";
@@ -82,6 +88,7 @@ export const useAppStore = create<AppStore>()(
       troubles: {},
       panelNotice: null,
       historyVersion: 0,
+      setupStatus: null,
       signIn: (tokens, user) =>
         set((s) => ({
           accessToken: tokens.access,
@@ -98,6 +105,8 @@ export const useAppStore = create<AppStore>()(
           troubles: {},
           activePlugin: { plugin: "None", status: "not_loaded" },
         }),
+      setUser: (user) => set({ user }),
+      setSetupStatus: (setupStatus) => set({ setupStatus }),
       setActivePlugin: (plugin) =>
         set({
           activePlugin: {

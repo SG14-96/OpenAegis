@@ -63,6 +63,7 @@ export type AlarmServerEvent =
   | { type: "alarm_restored"; partition_id: number; zone_id?: number }
   | { type: "alarm_panicked"; partition_id: number; panicked: boolean; panic_type: string }
   | { type: "trouble"; trouble_type: string; restored: boolean }
+  | { type: "plugin_status"; active_plugin: string | null; error: string | null }
   | { type: "ready" }
   | { type: "error"; detail: string };
 

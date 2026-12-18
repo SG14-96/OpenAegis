@@ -44,6 +44,16 @@ const ALARM_CONFIG: Record<
   },
 };
 
+// Used instead of ALARM_CONFIG while the panel is offline: the store still
+// holds a default ("disarmed") or stale state, and showing that as fact
+// could mislead someone into thinking the house is protected or not.
+const UNKNOWN_CONFIG = {
+  label: "Unknown",
+  icon: yellowLock,
+  tagColor: "default",
+  message: "The panel is offline, so its current state isn't known.",
+};
+
 // Transitional partition states worth calling out over the generic
 // armed/disarmed message.
 const PARTITION_STATE_MESSAGES: Record<string, string> = {
@@ -67,6 +77,8 @@ export interface AlarmStatusCardProps {
   partition: PartitionState | undefined;
   zones: Record<string, ZoneState>;
   troubles: Record<string, true>;
+  // True while the panel can't be reached; hides the (unreliable) state.
+  stateUnknown?: boolean;
 }
 
 export const AlarmStatusCard: React.FC<AlarmStatusCardProps> = ({
@@ -76,14 +88,17 @@ export const AlarmStatusCard: React.FC<AlarmStatusCardProps> = ({
   partition,
   zones,
   troubles,
+  stateUnknown = false,
 }) => {
-  const alarmConfig = ALARM_CONFIG[alarmState];
+  const alarmConfig = stateUnknown ? UNKNOWN_CONFIG : ALARM_CONFIG[alarmState];
   const allZones = Object.values(zones).sort((a, b) => a.zone_id - b.zone_id);
   const alarmZones = allZones.filter((z) => z.in_alarm);
   const openZones = allZones.filter((z) => z.is_open);
 
   let statusMessage: string | undefined;
-  if (alarmState === "triggered") {
+  if (stateUnknown) {
+    statusMessage = UNKNOWN_CONFIG.message;
+  } else if (alarmState === "triggered") {
     statusMessage =
       alarmZones.length > 0
         ? `Alarm in ${alarmZones.map(zoneName).join(", ")}.`
@@ -94,7 +109,8 @@ export const AlarmStatusCard: React.FC<AlarmStatusCardProps> = ({
 
   // Alarm zones while triggered; otherwise open zones, which are what
   // block arming (disarmed) or will trip the alarm (armed).
-  const highlightedZones = alarmState === "triggered" ? alarmZones : openZones;
+  // (None while the state is unknown — the zone data is just as stale.)
+  const highlightedZones = stateUnknown ? [] : alarmState === "triggered" ? alarmZones : openZones;
   const troubleTypes = Object.keys(troubles);
 
   return (

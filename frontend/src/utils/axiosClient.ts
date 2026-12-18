@@ -27,11 +27,19 @@ client.interceptors.request.use((config) => {
   return config;
 });
 
+// Auth endpoints whose 401 means "bad credentials", not "access token
+// expired" — retrying them through a refresh makes no sense. The refresh
+// call matters most: its own 401 would otherwise queue up behind the refresh
+// that's waiting for it, so neither ever settles and the user is never
+// signed out.
+const NO_REFRESH_URLS = ["/api/v1/auth/token", "/api/v1/auth/refresh"];
+
 client.interceptors.response.use(
   (response) => response,
   async (error) => {
     const originalRequest = error.config;
-    if (error.response?.status === 401 && !originalRequest._retry) {
+    const isAuthRequest = NO_REFRESH_URLS.some((url) => originalRequest?.url?.endsWith(url));
+    if (error.response?.status === 401 && !originalRequest._retry && !isAuthRequest) {
       if (isRefreshing) {
         return new Promise<string>((resolve, reject) => {
           failedQueue.push({ resolve, reject });

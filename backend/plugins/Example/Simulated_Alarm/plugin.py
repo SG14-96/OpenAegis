@@ -5,6 +5,10 @@ No hardware, no state machine, no timers. Every receive() command
 triggers one or more immediate send() calls so you can verify the full
 host → plugin → host round-trip for every event type the manager handles.
 
+On load it reports a small fixed panel (one partition, three labelled
+zones) so the setup wizard's connect and zone-review steps have something
+to show without real hardware.
+
 Canonical commands accepted by receive()
 -----------------------------------------
 status                                  Replies with READY.
@@ -34,11 +38,28 @@ from plugins.AlarmInterface import AlarmInterface
 
 logger = logging.getLogger(__name__)
 
+# The pretend panel reported on load, in the same shape as a real plugin's
+# STATE_SNAPSHOT (see schema/state.py).
+_SIMULATED_PARTITIONS = {
+    "1": {"partition_id": 1, "state": "ready", "is_armed": False, "label": "House"},
+}
+_SIMULATED_ZONES = {
+    "1": {"zone_id": 1, "partition_id": 1, "is_open": False, "label": "Front Door"},
+    "2": {"zone_id": 2, "partition_id": 1, "is_open": False, "label": "Back Door"},
+    "3": {"zone_id": 3, "partition_id": 1, "is_open": False, "label": "Hallway Motion"},
+}
+
 
 class SimulatedAlarm(AlarmInterface):
 
     def on_load(self, setup_values: dict | None = None) -> None:
         logger.info("SimulatedAlarm: loaded (setup_values=%s)", setup_values)
+        self.send({
+            "type": AlarmEvent.STATE_SNAPSHOT,
+            "partitions": _SIMULATED_PARTITIONS,
+            "zones": _SIMULATED_ZONES,
+        })
+        self.send({"type": AlarmEvent.READY})
 
     def on_unload(self) -> None:
         logger.info("SimulatedAlarm: unloaded")

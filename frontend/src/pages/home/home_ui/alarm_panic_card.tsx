@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Card, Row, Col, Space, Button, Modal } from "antd";
+import { Card, Row, Col, Space, Button, ConfigProvider, Modal, Typography } from "antd";
 import {
   HomeOutlined,
   LockOutlined,
@@ -14,6 +14,9 @@ import type { AlarmCommand } from "../../../types/alarm";
 
 export interface AlarmPanicCardProps {
   loading: boolean;
+  // Greys out every control, e.g. while the panel can't be reached — a
+  // command sent then would only fail.
+  disabled?: boolean;
   alarmState: AlarmState;
   setAlarmState: (alarmState: AlarmState) => void;
   trigger: (triggerType: TriggerType) => void;
@@ -54,6 +57,7 @@ const PANIC_CONFIRMATION: Record<TriggerType, { label: string; description: stri
 
 export const AlarmPanicCard: React.FC<AlarmPanicCardProps> = ({
   loading,
+  disabled = false,
   alarmState,
   setAlarmState,
   trigger,
@@ -95,67 +99,75 @@ export const AlarmPanicCard: React.FC<AlarmPanicCardProps> = ({
 
   return (
     <Card loading={loading} title="Alarm & Panic Modes">
-      <Row gutter={16}>
-        <Col span={12}>
-          <Space orientation="vertical" style={{ width: "100%" }}>
-            <Button
-              block
-              icon={<HomeOutlined />}
-              type={alarmState === "armed_stay" ? "primary" : "default"}
-              onClick={() => setPendingAction({ kind: "arm", value: "armed_stay" })}
-            >
-              Arm - Stay
-            </Button>
-            <Button
-              block
-              icon={<LockOutlined />}
-              type={alarmState === "armed_away" ? "primary" : "default"}
-              onClick={() => setPendingAction({ kind: "arm", value: "armed_away" })}
-            >
-              Arm - Away
-            </Button>
-            <Button
-              block
-              icon={<UnlockOutlined />}
-              type={alarmState === "disarmed" ? "primary" : "default"}
-              onClick={handleDisarm}
-            >
-              Disarm
-            </Button>
-          </Space>
-        </Col>
-        <Col span={12}>
-          <Space orientation="vertical" style={{ width: "100%" }}>
-            <Button
-              block
-              color="blue"
-              variant="solid"
-              icon={<SafetyCertificateOutlined />}
-              onClick={() => setPendingAction({ kind: "panic", value: "panic" })}
-            >
-              Panic
-            </Button>
-            <Button
-              block
-              danger
-              type="primary"
-              icon={<FireOutlined />}
-              onClick={() => setPendingAction({ kind: "panic", value: "fire" })}
-            >
-              Fire
-            </Button>
-            <Button
-              block
-              color="yellow"
-              variant="solid"
-              icon={<MedicineBoxOutlined />}
-              onClick={() => setPendingAction({ kind: "panic", value: "auxiliary" })}
-            >
-              Auxiliary
-            </Button>
-          </Space>
-        </Col>
-      </Row>
+      {disabled && (
+        <Typography.Paragraph type="secondary">
+          Controls are unavailable while the alarm panel is offline.
+        </Typography.Paragraph>
+      )}
+      {/* componentDisabled disables every button inside at once. */}
+      <ConfigProvider componentDisabled={disabled}>
+        <Row gutter={16}>
+          <Col span={12}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
+              <Button
+                block
+                icon={<HomeOutlined />}
+                type={alarmState === "armed_stay" ? "primary" : "default"}
+                onClick={() => setPendingAction({ kind: "arm", value: "armed_stay" })}
+              >
+                Arm - Stay
+              </Button>
+              <Button
+                block
+                icon={<LockOutlined />}
+                type={alarmState === "armed_away" ? "primary" : "default"}
+                onClick={() => setPendingAction({ kind: "arm", value: "armed_away" })}
+              >
+                Arm - Away
+              </Button>
+              <Button
+                block
+                icon={<UnlockOutlined />}
+                type={alarmState === "disarmed" ? "primary" : "default"}
+                onClick={handleDisarm}
+              >
+                Disarm
+              </Button>
+            </Space>
+          </Col>
+          <Col span={12}>
+            <Space orientation="vertical" style={{ width: "100%" }}>
+              <Button
+                block
+                color="blue"
+                variant="solid"
+                icon={<SafetyCertificateOutlined />}
+                onClick={() => setPendingAction({ kind: "panic", value: "panic" })}
+              >
+                Panic
+              </Button>
+              <Button
+                block
+                danger
+                type="primary"
+                icon={<FireOutlined />}
+                onClick={() => setPendingAction({ kind: "panic", value: "fire" })}
+              >
+                Fire
+              </Button>
+              <Button
+                block
+                color="yellow"
+                variant="solid"
+                icon={<MedicineBoxOutlined />}
+                onClick={() => setPendingAction({ kind: "panic", value: "auxiliary" })}
+              >
+                Auxiliary
+              </Button>
+            </Space>
+          </Col>
+        </Row>
+      </ConfigProvider>
 
       <Modal
         open={pendingAction !== null}

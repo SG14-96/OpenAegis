@@ -51,17 +51,34 @@ class AlarmManager:
         self._state_snapshot: AlarmStateSnapshot = AlarmStateSnapshot()
         self._troubles: set[str] = set()
 
+        # Why the most recent plugin load failed (e.g. the serial device was
+        # missing at boot). Cleared by the next successful load or an unload.
+        self.last_load_error: str | None = None
+
     # ------------------------------------------------------------------ #
     #  Plugin lifecycle                                                  #
     # ------------------------------------------------------------------ #
 
     def load_plugin(self, module_path: str, setup_values: dict | None = None) -> str:
+        """
+        Import, configure and start a plugin. Must be called from the event
+        loop's thread (as the API routes and startup do): the plugin's
+        message handler is bound to the running loop.
+        """
         if self._plugin is not None:
             raise RuntimeError(
                 f"Plugin '{self._plugin_name}' is already loaded. "
                 "Unload it before loading another."
             )
+        try:
+            name = self._load_plugin(module_path, setup_values)
+        except Exception as exc:
+            self.last_load_error = str(exc)
+            raise
+        self.last_load_error = None
+        return name
 
+    def _load_plugin(self, module_path: str, setup_values: dict | None) -> str:
         from pathlib import Path
         from schema.PluginManifest import PluginManifest
 
@@ -86,17 +103,22 @@ class AlarmManager:
 
         plugin: AlarmInterface = plugin_cls()
         plugin.manifest = manifest
+
+        # Attach the handler *before* on_load: plugins typically report their
+        # first state snapshot and READY from inside on_load, and anything
+        # sent without a handler is silently dropped.
+        plugin.set_message_handler(self._make_handler(plugin, manifest.name))
         try:
             plugin.on_load(setup_values)
         except Exception as exc:
             logger.error("Plugin '%s' on_load failed: %s", manifest.name, exc)
+            plugin.set_message_handler(None)
             try:
                 plugin.on_unload()
             except Exception:
                 logger.exception("Plugin '%s' on_unload raised during cleanup", manifest.name)
             raise PluginLoadError(manifest.name, exc) from exc
 
-        plugin.set_message_handler(self._make_handler(manifest.name))
         self._plugin = plugin
         self._plugin_name = manifest.name
         self._module_path = module_path
@@ -142,6 +164,7 @@ class AlarmManager:
         self._module_path = None
         self._state_snapshot = AlarmStateSnapshot()
         self._troubles.clear()
+        self.last_load_error = None
         logger.info("Plugin unloaded: %s", name)
 
     # ------------------------------------------------------------------ #
@@ -169,6 +192,32 @@ class AlarmManager:
             self.load_plugin(module_path, setup_values)
         except Exception as exc:
             logger.error("Startup restore of plugin '%s' failed: %s", plugin_settings.plugin_name, exc)
+
+    def reload_saved_plugin(self, db: Session) -> str:
+        """
+        (Re)load the plugin from the saved alarm configuration — e.g. after
+        plugging the panel back in when the startup restore failed. Raises
+        LookupError if nothing is saved; load errors propagate as from
+        load_plugin (and are kept in last_load_error).
+        """
+        from crud.settings import get_active_plugin_settings
+
+        plugin_settings = get_active_plugin_settings(db)
+        module_path = plugin_settings.data.get("module_path") if plugin_settings else None
+        if not module_path:
+            raise LookupError("No saved alarm configuration to reload.")
+
+        if self._plugin is not None:
+            self.unload_plugin()
+        return self.load_plugin(module_path, plugin_settings.data.get("setup_values"))
+
+    async def broadcast_plugin_status(self) -> None:
+        """Tell connected clients the loaded plugin / saved config may have changed."""
+        await self._ws.broadcast(json.dumps({
+            "type": AlarmEvent.PLUGIN_STATUS,
+            "active_plugin": self._plugin_name,
+            "error": self.last_load_error,
+        }))
 
     # ------------------------------------------------------------------ #
     #  Command dispatch                                                    #
@@ -222,17 +271,29 @@ class AlarmManager:
     #  Internal event handling                                             #
     # ------------------------------------------------------------------ #
 
-    def _make_handler(self, plugin_name: str) -> Callable[[dict], None]:
+    def _make_handler(self, plugin: AlarmInterface, plugin_name: str) -> Callable[[dict], None]:
+        """
+        Build the callback a plugin's send() goes through. Plugins may call
+        send() from their own threads, so each message is handed to the event
+        loop rather than processed in place.
+        """
         loop = asyncio.get_running_loop()
 
         def handler(msg: dict) -> None:
             asyncio.run_coroutine_threadsafe(
-                self._on_plugin_event(plugin_name, msg), loop
+                self._on_plugin_event(plugin, plugin_name, msg), loop
             )
 
         return handler
 
-    async def _on_plugin_event(self, source: str, msg: dict) -> None:
+    async def _on_plugin_event(self, sender: AlarmInterface, source: str, msg: dict) -> None:
+        # Messages are processed on the event loop some time after they're
+        # sent. By then the sender may have failed to load or been unloaded;
+        # only the plugin that's currently active may change the cached state.
+        if sender is not self._plugin:
+            logger.debug("Dropping event from inactive plugin '%s': %s", source, msg)
+            return
+
         logger.info("Event from '%s': %s", source, msg)
         if msg.get("type") == AlarmEvent.STATE_SNAPSHOT:
             self._state_snapshot = AlarmStateSnapshot.model_validate({
